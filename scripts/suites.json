@@ -1,0 +1,12 @@
+{
+  "quick": [
+    { "dir": "scripts", "args": ["tests/suite-plan.test.mjs"], "label": "套件决策自检" },
+    { "dir": "scripts", "args": ["tests/snapshot-behavior.test.mjs"], "label": "快照行为自检" },
+    { "dir": "dsh-workflow-sample", "args": ["tests/verify.mjs", "--quick"], "label": "workflow 样例单元测试" }
+  ],
+  "full": [
+    { "dir": "scripts", "args": ["tests/suite-plan.test.mjs"], "label": "套件决策自检" },
+    { "dir": "scripts", "args": ["tests/snapshot-behavior.test.mjs"], "label": "快照行为自检" },
+    { "dir": "dsh-workflow-sample", "args": ["tests/verify.mjs", "--full"], "label": "workflow 样例完整测试" }
+  ]
+}

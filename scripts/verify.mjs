@@ -17,28 +17,53 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
 } else {
   // 不参与验收的目录：依赖、版本库、临时脚本、构建产物、录屏。
   const SKIP_DIRS = new Set(['node_modules', '.git', '_tmp', 'dist', '.cache', 'recordings', '.dsh-tool-vision']);
-  // 各子项目的 Node 原生测试入口；浏览器 CDP 用例依赖本地服务与 Chrome，不放进本入口。
-  // VERIFY_SUITES_JSON 仅供自检用例注入假项目用，正常运行不要设置。
-  const SUITES = process.env.VERIFY_SUITES_JSON
-    ? { quick: JSON.parse(process.env.VERIFY_SUITES_JSON), full: JSON.parse(process.env.VERIFY_SUITES_JSON) }
-    : {
-        quick: [
-          { dir: 'scripts', args: ['tests/suite-plan.test.mjs'], label: '套件决策自检' },
-          { dir: 'scripts', args: ['tests/snapshot-behavior.test.mjs'], label: '快照行为自检' },
-          { dir: 'dsh-workflow-sample', args: ['tests/verify.mjs', '--quick'], label: 'workflow 样例单元测试' },
-        ],
-        full: [
-          { dir: 'scripts', args: ['tests/suite-plan.test.mjs'], label: '套件决策自检' },
-          { dir: 'scripts', args: ['tests/snapshot-behavior.test.mjs'], label: '快照行为自检' },
-          { dir: 'dsh-workflow-sample', args: ['tests/verify.mjs', '--full'], label: 'workflow 样例完整测试' },
-        ],
-      };
+  // 各子项目的 Node 原生测试入口登记在受版本控制的 scripts/suites.json 里：清单是审查对象，
+  // 不允许被环境变量临时替换，否则一个遗留的 `[]` 就能让两档验收空转着退出 0。
+  // 浏览器 CDP 用例依赖本地服务与 Chrome，不放进本入口。
+  let SUITES;
   const BROWSER_SUITES = ['TANK-WAR（tests/cdp-test.mjs）', 'Downloads/airplane-war（tools/e2e-test.js）', 'Downloads/tank-battle（tests/run-cdp.mjs）'];
 
   const failures = [];
   let checks = 0;
   const pass = (label) => { checks += 1; console.log('PASS  ' + label); };
   const fail = (label, detail) => { checks += 1; failures.push(label); console.log('FAIL  ' + label + (detail ? '：' + detail : '')); };
+
+  const SUITE_MODES = ['quick', 'full'];
+  // 清单格式：{ "quick": [{ dir, args, label }], "full": [...] }；任何一项不合规都算失败，
+  // 以免清单被写坏后验收「零套件通过」。
+  function loadSuites() {
+    const file = join(ROOT, 'scripts', 'suites.json');
+    const empty = { quick: [], full: [] };
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/u, ''));
+    } catch (error) {
+      fail('套件清单 scripts/suites.json', error.message);
+      return empty;
+    }
+    const problems = [];
+    const plan = { quick: [], full: [] };
+    for (const name of SUITE_MODES) {
+      const list = parsed[name];
+      if (!Array.isArray(list) || list.length === 0) { problems.push(name + ' 必须是非空数组'); continue; }
+      list.forEach((item, index) => {
+        const where = name + '[' + index + ']';
+        if (!item || typeof item !== 'object' || Array.isArray(item)) { problems.push(where + ' 必须是对象'); return; }
+        const badDir = typeof item.dir !== 'string' || item.dir.trim() === '';
+        const badArgs = !Array.isArray(item.args) || item.args.length === 0
+          || item.args.some((arg) => typeof arg !== 'string' || arg === '');
+        const badLabel = typeof item.label !== 'string' || item.label.trim() === '';
+        if (badDir) problems.push(where + '.dir 必须是非空字符串');
+        if (badArgs) problems.push(where + '.args 必须是非空字符串数组');
+        if (badLabel) problems.push(where + '.label 必须是非空字符串');
+        if (!badDir && !badArgs && !badLabel) plan[name].push({ dir: item.dir, args: item.args, label: item.label });
+      });
+    }
+    if (problems.length > 0) fail('套件清单 scripts/suites.json', problems.join('；'));
+    return plan;
+  }
+
+  SUITES = loadSuites();
 
   function walk(directory, out = []) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -130,7 +155,8 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
       declared: declared.has(suite.dir),
     });
     if (plan.action === 'skip') {
-      console.log('SKIP  ' + suite.label + '：候选快照未包含 ' + suite.dir + '（已在 snapshot-optional.json 声明）');
+      console.log('SKIP  ' + suite.label + '：候选快照未包含 ' + suite.dir
+        + '（已在 scripts/snapshot-optional.json 声明；这是普通源码副本而非审查快照时，请把该目录一并检出再跑）');
       continue;
     }
     if (plan.action === 'fail') { fail(suite.label, '找不到 ' + suite.dir + '/' + suite.args[0]); continue; }

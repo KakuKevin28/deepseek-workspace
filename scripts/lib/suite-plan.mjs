@@ -10,8 +10,12 @@ export function planSuite({ directoryExists, entryExists, hasGit, declared }) {
 }
 
 // 读声明清单，格式 {"suites": ["dsh-workflow-sample"]}；文件缺失或损坏时返回空集（等于谁都不许跳）。
+// 逐项必须是字符串：`[["x"]]` 这类畸形清单若走 String() 会被悄悄转成合法名字，等于放行跳过。
 export function parseSnapshotOptional(text) {
   const { suites } = JSON.parse(text.replace(/^\uFEFF/u, ''));
   if (!Array.isArray(suites)) throw new Error('suites 必须是数组');
-  return new Set(suites.map(String));
+  suites.forEach((item, index) => {
+    if (typeof item !== 'string' || item.trim() === '') throw new Error('suites[' + index + '] 必须是非空字符串');
+  });
+  return new Set(suites);
 }

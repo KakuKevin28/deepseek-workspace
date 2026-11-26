@@ -32,3 +32,10 @@ test('声明清单解析：容 BOM，格式不对就抛错', () => {
   assert.deepEqual([...parseSnapshotOptional('\uFEFF{"suites": ["a", "b"]}')], ['a', 'b']);
   assert.throws(() => parseSnapshotOptional('{"suites": "a"}'), /suites/u);
 });
+
+test('声明清单逐项校验：非字符串和空字符串都不能授权跳过', () => {
+  assert.throws(() => parseSnapshotOptional('{"suites": [["a"]]}'), /suites\[0\]/u);
+  assert.throws(() => parseSnapshotOptional('{"suites": [""]}'), /suites\[0\]/u);
+  assert.throws(() => parseSnapshotOptional('{"suites": [1]}'), /suites\[0\]/u);
+  assert.throws(() => parseSnapshotOptional('{}'), /suites/u);
+});
