@@ -5,9 +5,9 @@
 // 该入口由 .dsh/verification.json 登记，dev_team 的快测与完整回归都走这里。
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { planSuite, parseSnapshotOptional } from './lib/suite-plan.mjs';
+import { isSnapshotDirectory, planSuite, parseSnapshotOptional } from './lib/suite-plan.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const [mode = '--quick', ...extra] = process.argv.slice(2);
@@ -39,6 +39,11 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
       parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/u, ''));
     } catch (error) {
       fail('套件清单 scripts/suites.json', error.message);
+      return empty;
+    }
+    // 顶层必须是对象：JSON.parse('null')、'[]'、'"x"' 都能解析成功，但后面按名字取清单会抛 TypeError。
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      fail('套件清单 scripts/suites.json', '顶层必须是对象，形如 {"quick": [{dir, args, label}], "full": [...]}');
       return empty;
     }
     const problems = [];
@@ -91,7 +96,11 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
   }
 
   // 2. JSON：配置与清单都能解析（package-lock 体积大且由 npm 维护，跳过）。
-  const jsonFiles = files.filter((file) => file.endsWith('.json') && !file.endsWith('package-lock.json'));
+  //    scripts/suites.json 由 loadSuites() 统一诊断，这里跳过，免得同一个损坏被记两条失败。
+  const suiteManifest = join(ROOT, 'scripts', 'suites.json');
+  const jsonFiles = files.filter((file) => file.endsWith('.json')
+    && !file.endsWith('package-lock.json')
+    && resolve(file) !== resolve(suiteManifest));
   for (const file of jsonFiles) {
     try {
       JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/u, ''));
@@ -134,8 +143,9 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
   }
 
   // 5. 运行时：跑各子项目登记的原生测试入口。
-  // 快照裁剪只在「scripts/snapshot-optional.json 显式声明过」的套件上允许跳过，其余缺失一律失败。
-  const hasGit = existsSync(join(ROOT, '.git'));
+  // 快照裁剪只在「确实是 bridge 的审查快照目录」且「scripts/snapshot-optional.json 显式声明过」的
+  // 套件上允许跳过；普通源码副本（哪怕没有 .git）缺失套件一律失败，免得门禁被空跑绕过。
+  const snapshot = isSnapshotDirectory(basename(ROOT));
   const optionalFile = join(ROOT, 'scripts', 'snapshot-optional.json');
   let declared = new Set();
   if (existsSync(optionalFile)) {
@@ -151,12 +161,12 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
     const plan = planSuite({
       directoryExists: existsSync(directory),
       entryExists: existsSync(entry),
-      hasGit,
+      snapshot,
       declared: declared.has(suite.dir),
     });
     if (plan.action === 'skip') {
       console.log('SKIP  ' + suite.label + '：候选快照未包含 ' + suite.dir
-        + '（已在 scripts/snapshot-optional.json 声明；这是普通源码副本而非审查快照时，请把该目录一并检出再跑）');
+        + '（当前是 bridge 的审查快照目录，只复制 Git 可见文件；该套件已在 scripts/snapshot-optional.json 声明）');
       continue;
     }
     if (plan.action === 'fail') { fail(suite.label, '找不到 ' + suite.dir + '/' + suite.args[0]); continue; }
