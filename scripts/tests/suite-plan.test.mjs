@@ -28,9 +28,12 @@ test('声明过但不是快照目录：普通源码副本缺失套件也要失�
   assert.deepEqual(planSuite({ directoryExists: false, entryExists: false, snapshot: false, declared: true }), { action: 'fail' });
 });
 
-test('快照目录判定：只认 bridge 的固定前缀', () => {
+test('快照目录判定：只认 bridge 的固定前缀，且必须没有 .git', () => {
   assert.equal(isSnapshotDirectory('dsh-dev-team-verify-abc123'), true);
+  assert.equal(isSnapshotDirectory('dsh-dev-team-verify-abc123', { hasGit: false }), true);
+  assert.equal(isSnapshotDirectory('dsh-dev-team-verify-abc123', { hasGit: true }), false);
   assert.equal(isSnapshotDirectory('verify-behavior-abc123'), false);
+  assert.equal(isSnapshotDirectory('verify-behavior-abc123', { hasGit: false }), false);
   assert.equal(isSnapshotDirectory('deepseek'), false);
   assert.equal(isSnapshotDirectory(''), false);
   assert.equal(isSnapshotDirectory(undefined), false);

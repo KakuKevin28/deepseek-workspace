@@ -14,8 +14,10 @@ export function planSuite({ directoryExists, entryExists, snapshot, declared }) 
 
 // 判断当前工作副本是不是 bridge 生成的审查快照目录。
 // 前缀即契约，见 bridge.mjs 的 const space = await mkdtemp(join(tmpdir(), 'dsh-dev-team-verify-'))。
-export function isSnapshotDirectory(basename) {
-  return typeof basename === 'string' && basename.startsWith('dsh-dev-team-verify-');
+// 还要没有 .git：bridge 只复制 git ls-files 的结果，快照里不会有 Git 元数据；
+// 前缀撞名、却保留着 .git 的普通副本不算快照，否则换个目录名就能把门禁空跑过去。
+export function isSnapshotDirectory(basename, { hasGit = false } = {}) {
+  return typeof basename === 'string' && basename.startsWith('dsh-dev-team-verify-') && !hasGit;
 }
 
 // 读声明清单，格式 {"suites": ["dsh-workflow-sample"]}；文件缺失或损坏时返回空集（等于谁都不许跳）。

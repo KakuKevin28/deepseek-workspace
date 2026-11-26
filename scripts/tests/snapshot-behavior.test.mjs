@@ -19,6 +19,7 @@ function makeProject({
   withDirectory = false,
   withEntry = false,
   snapshot = false,
+  withGit = false,
   suites = { quick: SUITE, full: SUITE },
   suitesText,
   declaredText,
@@ -29,6 +30,7 @@ function makeProject({
   copyFileSync(join(SCRIPTS, 'lib', 'suite-plan.mjs'), join(root, 'scripts', 'lib', 'suite-plan.mjs'));
   writeFileSync(join(root, 'scripts', 'snapshot-optional.json'), declaredText ?? JSON.stringify({ suites: declared }));
   writeFileSync(join(root, 'scripts', 'suites.json'), suitesText ?? JSON.stringify(suites));
+  if (withGit) mkdirSync(join(root, '.git'), { recursive: true });
   if (withDirectory) {
     mkdirSync(join(root, 'demo', 'tests'), { recursive: true });
     if (withEntry) writeFileSync(join(root, 'demo', 'tests', 'entry.mjs'), 'process.exit(0);\n');
@@ -68,6 +70,12 @@ test('已声明 + 快照目录 + 目录缺失：打印 SKIP 并退出 0', () => 
 
 test('已声明但不是快照目录（普通源码副本）：缺失套件仍报 FAIL 并退出 1', () => {
   const { code, output } = check({ declared: ['demo'] });
+  assert.equal(code, 1, output);
+  assert.match(output, /FAIL\s+演示套件：找不到 demo\/tests\/entry\.mjs/u);
+});
+
+test('目录名撞上快照前缀但保留 .git：不是快照，缺失套件仍报 FAIL 并退出 1', () => {
+  const { code, output } = check({ declared: ['demo'], snapshot: true, withGit: true });
   assert.equal(code, 1, output);
   assert.match(output, /FAIL\s+演示套件：找不到 demo\/tests\/entry\.mjs/u);
 });

@@ -143,9 +143,9 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
   }
 
   // 5. 运行时：跑各子项目登记的原生测试入口。
-  // 快照裁剪只在「确实是 bridge 的审查快照目录」且「scripts/snapshot-optional.json 显式声明过」的
-  // 套件上允许跳过；普通源码副本（哪怕没有 .git）缺失套件一律失败，免得门禁被空跑绕过。
-  const snapshot = isSnapshotDirectory(basename(ROOT));
+  // 快照裁剪只在「确实是 bridge 的审查快照目录（固定前缀 + 没有 .git）」且「scripts/snapshot-optional.json
+  // 显式声明过」的套件上允许跳过；普通源码副本（哪怕撞上同样前缀）缺失套件一律失败，免得门禁被空跑绕过。
+  const snapshot = isSnapshotDirectory(basename(ROOT), { hasGit: existsSync(join(ROOT, '.git')) });
   const optionalFile = join(ROOT, 'scripts', 'snapshot-optional.json');
   let declared = new Set();
   if (existsSync(optionalFile)) {
