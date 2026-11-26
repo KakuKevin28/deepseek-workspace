@@ -1,6 +1,8 @@
 // 自检：套件决策逻辑。用 node:test 跑，node scripts/tests/suite-plan.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { isSnapshotDirectory, parseSnapshotOptional, planSuite } from '../lib/suite-plan.mjs';
 
 test('入口在就照常运行', () => {
@@ -28,15 +30,15 @@ test('声明过但不是快照目录：普通源码副本缺失套件也要失�
   assert.deepEqual(planSuite({ directoryExists: false, entryExists: false, snapshot: false, declared: true }), { action: 'fail' });
 });
 
-test('快照目录判定：只认 bridge 的固定前缀，且必须没有 .git', () => {
-  assert.equal(isSnapshotDirectory('dsh-dev-team-verify-abc123'), true);
-  assert.equal(isSnapshotDirectory('dsh-dev-team-verify-abc123', { hasGit: false }), true);
-  assert.equal(isSnapshotDirectory('dsh-dev-team-verify-abc123', { hasGit: true }), false);
-  assert.equal(isSnapshotDirectory('verify-behavior-abc123'), false);
-  assert.equal(isSnapshotDirectory('verify-behavior-abc123', { hasGit: false }), false);
-  assert.equal(isSnapshotDirectory('deepseek'), false);
-  assert.equal(isSnapshotDirectory(''), false);
-  assert.equal(isSnapshotDirectory(undefined), false);
+test('快照目录判定：前缀、无 .git、位于系统临时目录，三条都要满足', () => {
+  const tempRoot = join(tmpdir(), 'verify-snapshot-fixture');
+  assert.equal(isSnapshotDirectory(join(tempRoot, 'dsh-dev-team-verify-abc123'), { tempRoot }), true);
+  assert.equal(isSnapshotDirectory(join(tempRoot, 'dsh-dev-team-verify-abc123'), { hasGit: true, tempRoot }), false);
+  assert.equal(isSnapshotDirectory(join(tempRoot, '..', 'dsh-dev-team-verify-abc123'), { tempRoot }), false);
+  assert.equal(isSnapshotDirectory(join(tempRoot, 'verify-behavior-abc123'), { tempRoot }), false);
+  assert.equal(isSnapshotDirectory(tempRoot, { tempRoot }), false);
+  assert.equal(isSnapshotDirectory('', { tempRoot }), false);
+  assert.equal(isSnapshotDirectory(undefined, { tempRoot }), false);
 });
 
 test('声明清单解析：容 BOM，格式不对就抛错', () => {

@@ -1,4 +1,6 @@
 // 决定一个登记套件本轮怎么处理，供 scripts/verify.mjs 与自检用例共用。
+import { basename, isAbsolute, relative, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 // 背景：dev_team 的审查快照由 bridge 的 workspaceDigest 生成，只复制 Git 可见文件（git ls-files），
 // 因此被 .gitignore 排除的子项目目录在快照里整体缺失。
 // 「是不是快照」不靠猜：bridge 用 mkdtemp(join(tmpdir(), 'dsh-dev-team-verify-')) 建副本目录
@@ -13,11 +15,14 @@ export function planSuite({ directoryExists, entryExists, snapshot, declared }) 
 }
 
 // 判断当前工作副本是不是 bridge 生成的审查快照目录。
-// 前缀即契约，见 bridge.mjs 的 const space = await mkdtemp(join(tmpdir(), 'dsh-dev-team-verify-'))。
-// 还要没有 .git：bridge 只复制 git ls-files 的结果，快照里不会有 Git 元数据；
-// 前缀撞名、却保留着 .git 的普通副本不算快照，否则换个目录名就能把门禁空跑过去。
-export function isSnapshotDirectory(basename, { hasGit = false } = {}) {
-  return typeof basename === 'string' && basename.startsWith('dsh-dev-team-verify-') && !hasGit;
+// 三条同时成立才算：目录名带 bridge 的固定前缀、没有 .git、且位于系统临时目录之下。
+// 位置也是 bridge 写死的契约（mkdtemp(join(tmpdir(), ...))）：源码副本放在别处，
+// 所以「换个目录名空跑门禁」在这里就断了。三条都只是外部特征，真要传显式上下文得改 bridge 本身。
+export function isSnapshotDirectory(directory, { hasGit = false, tempRoot = tmpdir() } = {}) {
+  if (typeof directory !== 'string' || hasGit) return false;
+  if (!basename(directory).startsWith('dsh-dev-team-verify-')) return false;
+  const offset = relative(resolve(tempRoot), resolve(directory));
+  return offset !== '' && !offset.startsWith('..') && !isAbsolute(offset);
 }
 
 // 读声明清单，格式 {"suites": ["dsh-workflow-sample"]}；文件缺失或损坏时返回空集（等于谁都不许跳）。
