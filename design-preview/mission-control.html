@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Mission Control · 多角色并行看板（效果图）</title>
+<style>
+  :root{
+    --bg:#0e1014; --layer1:#151820; --layer2:#1b1f28; --overlay:#20242e;
+    --border1:#242a35; --border2:#333b4a;
+    --brand:#5b8cff; --success:#35c98b; --warn:#f0a83c; --error:#f2585c; --idle:#6b7486;
+    --t1:#eef1f7; --t2:#a4adbd; --t3:#6d7688;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--t1); width:1440px; height:900px; padding:22px 24px;
+    font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .mono{font-family:"Cascadia Mono",Consolas,"SF Mono",monospace;font-variant-numeric:tabular-nums}
+
+  /* ---------- 顶栏 ---------- */
+  header{display:flex;align-items:flex-end;justify-content:space-between;padding-bottom:16px}
+  .title{display:flex;align-items:center;gap:12px}
+  h1{font-size:19px;font-weight:600;letter-spacing:.3px}
+  .live{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--success);
+        border:1px solid rgba(53,201,139,.35);background:rgba(53,201,139,.08);
+        padding:3px 8px;border-radius:99px}
+  .dot{width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px rgba(53,201,139,.15)}
+  .sub{font-size:12px;color:var(--t3);margin-top:4px}
+  .kpis{display:flex;gap:10px}
+  .kpi{background:var(--layer1);border:1px solid var(--border1);border-radius:9px;padding:7px 12px;min-width:92px}
+  .kpi b{display:block;font-size:17px;font-weight:600;line-height:1.25}
+  .kpi span{font-size:10.5px;color:var(--t3)}
+  .kpi.hot{border-color:rgba(240,168,60,.45);background:rgba(240,168,60,.07)}
+  .kpi.hot b{color:var(--warn)}
+
+  /* ---------- 主区 ---------- */
+  .main{display:grid;grid-template-columns:318px 1fr 322px;gap:14px;height:770px}
+
+  .panel{background:var(--layer1);border:1px solid var(--border1);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+  .ph{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-bottom:1px solid var(--border1);flex:none}
+  .ph h2{font-size:12.5px;font-weight:600;letter-spacing:.6px;color:var(--t2)}
+  .ph .cnt{font-size:10.5px;color:var(--t3)}
+
+  /* 角色卡 */
+  .roles{padding:10px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+  .role{background:var(--layer2);border:1px solid var(--border1);border-radius:9px;padding:9px 10px;position:relative}
+  .role .r1{display:flex;align-items:center;gap:8px}
+  .ava{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-size:11px;font-weight:700;color:#0b0d11;flex:none}
+  .rn{font-size:12.5px;font-weight:600}
+  .rt{font-size:10px;color:var(--t3);margin-left:auto;border:1px solid var(--border1);padding:1px 5px;border-radius:4px}
+  .st{font-size:10.5px;padding:1.5px 6px;border-radius:99px;margin-left:6px}
+  .s-run{color:var(--brand);background:rgba(91,140,255,.12);border:1px solid rgba(91,140,255,.3)}
+  .s-ok{color:var(--success);background:rgba(53,201,139,.1);border:1px solid rgba(53,201,139,.28)}
+  .s-wait{color:var(--warn);background:rgba(240,168,60,.1);border:1px solid rgba(240,168,60,.3)}
+  .s-fix{color:var(--error);background:rgba(242,88,92,.1);border:1px solid rgba(242,88,92,.32)}
+  .s-idle{color:var(--idle);background:rgba(107,116,134,.1);border:1px solid rgba(107,116,134,.28)}
+  .task{font-size:11.5px;color:var(--t2);margin-top:6px;line-height:1.45;display:flex;gap:6px}
+  .task i{color:var(--t3);font-style:normal}
+  .bar{height:3px;background:#262c38;border-radius:99px;margin-top:8px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:99px}
+  .meta{display:flex;justify-content:space-between;font-size:10px;color:var(--t3);margin-top:6px}
+  .wait-on{color:var(--warn)}
+
+  /* 时间轴 */
+  .stage{flex:1;display:flex;align-items:center;justify-content:center;padding:6px 8px}
+  .legend{display:flex;gap:16px;padding:9px 14px;border-top:1px solid var(--border1);font-size:10.5px;color:var(--t3);flex:none}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .sw{width:16px;height:6px;border-radius:2px;display:inline-block}
+
+  /* 右栏 */
+  .ask-box{padding:12px;flex:none;border-bottom:1px solid var(--border1)}
+  .ask-card{background:linear-gradient(180deg,rgba(240,168,60,.12),rgba(240,168,60,.05));
+            border:1px solid rgba(240,168,60,.4);border-radius:10px;padding:11px 12px}
+  .ask-card .q{font-size:12.5px;line-height:1.5;font-weight:600;color:#ffd79a}
+  .ask-card .b{font-size:11px;color:var(--t2);margin-top:5px;line-height:1.5}
+  .opts{display:flex;gap:7px;margin-top:9px}
+  .opt{flex:1;text-align:center;font-size:11px;padding:6px 4px;border-radius:6px;border:1px solid var(--border2);
+       color:var(--t2);background:var(--overlay)}
+  .opt.rec{border-color:var(--warn);color:#ffd79a;background:rgba(240,168,60,.12)}
+  .auto{margin-top:11px}
+  .auto h3{font-size:10.5px;color:var(--t3);letter-spacing:.6px;margin-bottom:7px;display:flex;justify-content:space-between}
+  .ai{display:flex;gap:7px;font-size:11px;color:var(--t2);padding:4.5px 0;line-height:1.4}
+  .ai em{color:var(--t3);font-style:normal;flex:none;font-size:10px;width:32px}
+
+  .events{padding:10px 12px;overflow:hidden;flex:1}
+  .ev{display:grid;grid-template-columns:38px 1fr;gap:8px;font-size:11px;padding:5.5px 0;border-bottom:1px dashed rgba(255,255,255,.045);line-height:1.45}
+  .ev .tm{color:var(--t3);font-size:10px;padding-top:1px}
+  .ev .who{font-weight:600;font-size:10.5px;margin-right:5px}
+  .w-lead{color:#c3b1ff}.w-res{color:#6fd2e0}.w-a{color:#7fb0ff}.w-b{color:#7fb0ff}.w-rev{color:#ffb26b}.w-ver{color:#7fe0b0}
+  .ev p{color:var(--t2)}
+  .ev .flag{color:var(--error)}
+
+  footer{display:flex;justify-content:space-between;align-items:center;padding-top:12px;font-size:10.5px;color:var(--t3)}
+  .path{font-family:"Cascadia Mono",Consolas,monospace}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="title">
+      <h1>Mission Control</h1>
+      <span class="live"><i class="dot"></i>运行中</span>
+      <span class="rt mono" style="font-size:10.5px;color:var(--t3);border:1px solid var(--border1);padding:2px 6px;border-radius:5px">wf/需求评审与实现 · run 04</span>
+    </div>
+    <div class="sub">6 个角色并行 · 主控只在你需要拍板的 1 处停下 · 其余 7 项按假设自动推进</div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><b class="mono">62%</b><span>总进度</span></div>
+    <div class="kpi"><b class="mono">21:07</b><span>已运行</span></div>
+    <div class="kpi"><b class="mono">3</b><span>同时运行</span></div>
+    <div class="kpi hot"><b class="mono">1</b><span>待你拍板</span></div>
+  </div>
+</header>
+
+<div class="main">
+  <!-- 角色 -->
+  <section class="panel">
+    <div class="ph"><h2>角色</h2><span class="cnt">6 个 · 3 运行中</span></div>
+    <div class="roles">
+      <div class="role">
+        <div class="r1"><span class="ava" style="background:#c3b1ff">L</span><span class="rn">lead</span><span class="st s-run">编排中</span><span class="rt mono">opus</span></div>
+        <div class="task"><i>›</i>汇总 3 份产出，准备收口报告</div>
+        <div class="bar"><i style="width:78%;background:var(--brand)"></i></div>
+        <div class="meta"><span>已派 9 / 收 7</span><span class="mono">心跳 2s</span></div>
+      </div>
+      <div class="role">
+        <div class="r1"><span class="ava" style="background:#6fd2e0">R</span><span class="rn">researcher</span><span class="st s-ok">已交回</span><span class="rt mono">sonnet</span></div>
+        <div class="task"><i>›</i>竞品拆解 4 家，产出对比表</div>
+        <div class="bar"><i style="width:100%;background:var(--success)"></i></div>
+        <div class="meta"><span>交回给 lead</span><span class="mono">8m12s</span></div>
+      </div>
+      <div class="role" style="border-color:rgba(242,88,92,.35)">
+        <div class="r1"><span class="ava" style="background:#7fb0ff">A</span><span class="rn">builder-a</span><span class="st s-fix">返工中</span><span class="rt mono">sonnet</span></div>
+        <div class="task"><i>›</i>补齐 reviewer 打回的 3 个边界用例</div>
+        <div class="bar"><i style="width:64%;background:var(--error)"></i></div>
+        <div class="meta"><span class="wait-on">被 reviewer 打回 ×1</span><span class="mono">心跳 4s</span></div>
+      </div>
+      <div class="role">
+        <div class="r1"><span class="ava" style="background:#7fb0ff">B</span><span class="rn">builder-b</span><span class="st s-run">实现中</span><span class="rt mono">sonnet</span></div>
+        <div class="task"><i>›</i>设置页表单校验 + 空态</div>
+        <div class="bar"><i style="width:55%;background:var(--brand)"></i></div>
+        <div class="meta"><span>等 verifier 排期</span><span class="mono">心跳 3s</span></div>
+      </div>
+      <div class="role">
+        <div class="r1"><span class="ava" style="background:#ffb26b">V</span><span class="rn">reviewer</span><span class="st s-run">审查中</span><span class="rt mono">opus</span></div>
+        <div class="task"><i>›</i>复审 builder-a 的修复，判定能否进验收</div>
+        <div class="bar"><i style="width:40%;background:var(--brand)"></i></div>
+        <div class="meta"><span>已打回 1 / 放行 1</span><span class="mono">心跳 5s</span></div>
+      </div>
+      <div class="role">
+        <div class="r1"><span class="ava" style="background:#7fe0b0">Q</span><span class="rn">verifier</span><span class="st s-wait">等上游</span><span class="rt mono">sonnet</span></div>
+        <div class="task"><i>›</i>回归脚本就绪，等 reviewer 放行</div>
+        <div class="bar"><i style="width:12%;background:var(--warn)"></i></div>
+        <div class="meta"><span class="wait-on">等 reviewer · 预计 3m</span><span class="mono">—</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 时间轴 -->
+  <section class="panel">
+    <div class="ph"><h2>并行时间轴</h2><span class="cnt">0 – 30 分钟 · 当前 21:07</span></div>
+    <div class="stage">
+      <svg width="100%" height="600" viewBox="0 0 860 600" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#4a5468"/>
+          </marker>
+          <marker id="ar-red" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#f2585c"/>
+          </marker>
+        </defs>
+        <!-- 网格 -->
+        <g stroke="#1c212b" stroke-width="1">
+          <line x1="96" y1="40" x2="96" y2="500"/>
+          <line x1="258" y1="40" x2="258" y2="500"/>
+          <line x1="420" y1="40" x2="420" y2="500"/>
+          <line x1="582" y1="40" x2="582" y2="500"/>
+          <line x1="744" y1="40" x2="744" y2="500"/>
+        </g>
+        <g fill="#5c6577" font-size="10" font-family="Cascadia Mono,Consolas,monospace">
+          <text x="96" y="30" text-anchor="middle">0m</text>
+          <text x="258" y="30" text-anchor="middle">6m</text>
+          <text x="420" y="30" text-anchor="middle">12m</text>
+          <text x="582" y="30" text-anchor="middle">18m</text>
+          <text x="744" y="30" text-anchor="middle">24m</text>
+        </g>
+
+        <!-- 泳道背景 -->
+        <g>
+          <rect x="0" y="46" width="840" height="66" fill="none" stroke="#1a1f28"/>
+          <rect x="0" y="112" width="840" height="66" fill="none" stroke="#1a1f28"/>
+          <rect x="0" y="178" width="840" height="66" fill="none" stroke="#1a1f28"/>
+          <rect x="0" y="244" width="840" height="66" fill="none" stroke="#1a1f28"/>
+          <rect x="0" y="310" width="840" height="66" fill="none" stroke="#1a1f28"/>
+          <rect x="0" y="376" width="840" height="66" fill="none" stroke="#1a1f28"/>
+        </g>
+        <g fill="#8b94a6" font-size="10.5" font-family="Segoe UI,Microsoft YaHei,sans-serif">
+          <text x="8" y="84">lead</text>
+          <text x="8" y="150">researcher</text>
+          <text x="8" y="216">builder-a</text>
+          <text x="8" y="282">builder-b</text>
+          <text x="8" y="348">reviewer</text>
+          <text x="8" y="414">verifier</text>
+        </g>
+
+        <!-- lead -->
+        <rect x="96" y="58" width="44" height="30" rx="5" fill="#243056" stroke="#5b8cff"/>
+        <text x="118" y="77" fill="#cfe0ff" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">派活</text>
+        <rect x="140" y="58" width="300" height="30" rx="5" fill="#1c2233" stroke="#3a4560" stroke-dasharray="3 3"/>
+        <text x="290" y="77" fill="#8b94a6" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">监控 / 催办 / 收口</text>
+        <rect x="440" y="58" width="120" height="30" rx="5" fill="#1f2a45" stroke="#f0a83c"/>
+        <text x="500" y="77" fill="#ffd79a" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">等你拍板</text>
+
+        <!-- researcher -->
+        <rect x="96" y="124" width="192" height="30" rx="5" fill="#14332f" stroke="#35c98b"/>
+        <text x="192" y="143" fill="#a8ecd0" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">竞品拆解 4 家</text>
+
+        <!-- builder-a -->
+        <rect x="140" y="190" width="216" height="30" rx="5" fill="#1d2b45" stroke="#7fb0ff"/>
+        <text x="248" y="209" fill="#cfe0ff" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">模块 A 实现</text>
+        <rect x="368" y="190" width="150" height="30" rx="5" fill="#3a1f24" stroke="#f2585c"/>
+        <text x="443" y="209" fill="#ffc2c3" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">返工 · 补边界</text>
+
+        <!-- builder-b -->
+        <rect x="164" y="256" width="252" height="30" rx="5" fill="#1d2b45" stroke="#7fb0ff"/>
+        <text x="290" y="275" fill="#cfe0ff" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">模块 B 实现</text>
+
+        <!-- reviewer -->
+        <rect x="368" y="322" width="108" height="30" rx="5" fill="#3a2a17" stroke="#f0a83c"/>
+        <text x="422" y="341" fill="#ffe0b0" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">审 A · 打回</text>
+        <rect x="488" y="322" width="132" height="30" rx="5" fill="#2a2f1c" stroke="#c8d06a"/>
+        <text x="554" y="341" fill="#e6eaa8" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">复审 · 放行</text>
+
+        <!-- verifier -->
+        <rect x="632" y="388" width="150" height="30" rx="5" fill="#1c2a26" stroke="#35c98b" stroke-dasharray="4 3"/>
+        <text x="707" y="407" fill="#8fd9b9" font-size="9.5" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif">回归验收（等放行）</text>
+
+        <!-- 依赖箭头 -->
+        <path d="M118,88 L118,118" stroke="#4a5468" stroke-width="1.2" fill="none" marker-end="url(#ar)"/>
+        <path d="M248,220 L248,250" stroke="#4a5468" stroke-width="1.2" fill="none" marker-end="url(#ar)"/>
+        <path d="M422,352 L422,214" stroke="#f2585c" stroke-width="1.2" fill="none" marker-end="url(#ar-red)" stroke-dasharray="4 3"/>
+        <text x="430" y="292" fill="#f2585c" font-size="9" font-family="Segoe UI,Microsoft YaHei,sans-serif">打回</text>
+        <path d="M620,337 L628,382" stroke="#4a5468" stroke-width="1.2" fill="none" marker-end="url(#ar)"/>
+
+        <!-- 现在时刻 -->
+        <line x1="628" y1="40" x2="628" y2="470" stroke="#5b8cff" stroke-width="1" stroke-dasharray="2 4"/>
+        <circle cx="628" cy="40" r="3" fill="#5b8cff"/>
+        <text x="628" y="488" fill="#5b8cff" font-size="9.5" text-anchor="middle" font-family="Cascadia Mono,Consolas,monospace">now</text>
+
+        <!-- 底部说明 -->
+        <text x="96" y="530" fill="#6d7688" font-size="10" font-family="Segoe UI,Microsoft YaHei,sans-serif">同一时段 3 条泳道并行；红色虚线 = 审查打回，颜色点 = 角色所属小组</text>
+      </svg>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:#5b8cff"></i>运行中</span>
+      <span><i class="sw" style="background:#35c98b"></i>已完成</span>
+      <span><i class="sw" style="background:#f0a83c"></i>等你拍板 / 等待</span>
+      <span><i class="sw" style="background:#f2585c"></i>被打回返工</span>
+      <span><i class="sw" style="background:#333b4a"></i>依赖</span>
+    </div>
+  </section>
+
+  <!-- 右栏 -->
+  <section class="panel">
+    <div class="ph"><h2>升级点</h2><span class="cnt">只问必要的</span></div>
+    <div class="ask-box">
+      <div class="ask-card">
+        <div class="q">方案 A 与 B 的成本差 3 倍，选哪个？</div>
+        <div class="b">b 更快但后续迁移成本高；a 慢 2 天、结构更稳。其余 7 项已按默认假设自动推进。</div>
+        <div class="opts">
+          <div class="opt rec">选 A（推荐）</div>
+          <div class="opt">选 B</div>
+        </div>
+      </div>
+      <div class="auto">
+        <h3><span>自动决策（可回溯）</span><span class="mono">7</span></h3>
+        <div class="ai"><em>21:02</em><span>采用方案 B 的骨架，接口保持可替换</span></div>
+        <div class="ai"><em>20:58</em><span>测试数据用脱敏样本，不阻塞主流程</span></div>
+        <div class="ai"><em>20:51</em><span>跳过移动端适配，记入待办</span></div>
+      </div>
+    </div>
+    <div class="ph" style="border-top:1px solid var(--border1)"><h2>事件流</h2><span class="cnt">实时</span></div>
+    <div class="events">
+      <div class="ev"><span class="tm mono">21:07</span><p><span class="who w-a">builder-a</span>开始返工，预计 4 分钟</p></div>
+      <div class="ev"><span class="tm mono">21:06</span><p><span class="who w-rev">reviewer</span><span class="flag">打回</span> builder-a：缺 3 个边界用例</p></div>
+      <div class="ev"><span class="tm mono">21:04</span><p><span class="who w-lead">lead</span>把复审任务派给 reviewer</p></div>
+      <div class="ev"><span class="tm mono">20:59</span><p><span class="who w-res">researcher</span>交回 4 家对比表</p></div>
+      <div class="ev"><span class="tm mono">20:58</span><p><span class="who w-ver">verifier</span>回归脚本就绪，等上游放行</p></div>
+      <div class="ev"><span class="tm mono">20:51</span><p><span class="who w-lead">lead</span>决定跳过移动端适配</p></div>
+    </div>
+  </section>
+</div>
+
+<footer>
+  <span class="path">state: ~/.dsh/workflows/daily.state.json · 每 5s 重渲染 · 节点状态来自运行记录，不是示意</span>
+  <span>效果图 · 非实际运行</span>
+</footer>
+</body>
+</html>

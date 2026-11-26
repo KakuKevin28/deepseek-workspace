@@ -1,0 +1,33 @@
+{
+  "name": "dsh-codex-login",
+  "version": "0.1.0",
+  "main": "./index.js",
+  "type": "module",
+  "description": "在 DSH 里发起 ChatGPT（Codex 权益）OAuth 登录：codex_login 给出 URL 与设备码，codex_login_status 等待结果，codex_logout 清除凭据。",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "codex",
+    "oauth"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

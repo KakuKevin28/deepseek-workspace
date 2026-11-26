@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>飞机大战</title>
+<style>
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: radial-gradient(1200px 800px at 50% 0%, #101a3a, #03040c 70%);
+    font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  canvas {
+    display: block;
+    max-width: 100vw;
+    max-height: 100vh;
+    width: auto;
+    height: auto;
+    border: 1px solid rgba(120, 190, 255, 0.18);
+    border-radius: 10px;
+    box-shadow: 0 0 60px rgba(60, 140, 255, 0.25);
+    touch-action: none;
+    cursor: crosshair;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="飞机大战游戏画面"></canvas>
+<script>
+(() => {
+  'use strict';
+
+  const W = 480;
+  const H = 720;
+  const TAU = Math.PI * 2;
+  const FONT = 'system-ui, "Segoe UI", "Microsoft YaHei", sans-serif';
+  const HUD_FONT = `600 16px ${FONT}`;
+  const HUD_FONT_SMALL = `500 13px ${FONT}`;
+  // 粒子总量设上限：大爆炸叠加时不会把每帧的绘制量拖垮
+  const MAX_PARTICLES = 320;
+  const DROP_CHANCE = 0.16;
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const hit = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (a.r + b.r) ** 2;
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.scale(dpr, dpr);
+
+  const ENEMIES = {
+    scout: { hp: 1, r: 11, speed: 160, score: 10, color: '#7ee8ff' },
+    fighter: { hp: 3, r: 17, speed: 92, score: 25, color: '#ffd166' },
+    boss: { hp: 40, r: 34, speed: 38, score: 150, color: '#ff5d8f' },
+  };
+
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0b1230');
+  bg.addColorStop(0.55, '#060a1c');
+  bg.addColorStop(1, '#03040c');
+
+  const keys = new Set();
+  const pointer = { active: false, x: W / 2, y: H - 150 };
+
+  const player = { x: W / 2, y: H - 96, r: 13, hp: 3, inv: 0, cd: 0, spread: 0 };
+  const bullets = [];
+  const shots = [];
+  const enemies = [];
+  const particles = [];
+  const powerups = [];
+  const stars = Array.from({ length: 80 }, () => ({ x: rand(0, W), y: rand(0, H), z: rand(0.25, 1) }));
+
+  let mode = 'ready';
+  let score = 0;
+  let elapsed = 0;
+  let spawnTimer = 0.6;
+  let bossTimer = 24;
+  let shake = 0;
+  let flash = 0;
+  let best = loadBest();
+
+  function loadBest() {
+    try { return Number(localStorage.getItem('planeWarBest') || 0); } catch { return 0; }
+  }
+
+  function saveBest(value) {
+    // file:// 打开时部分浏览器禁用 localStorage，存储失败不影响游戏
+    try { localStorage.setItem('planeWarBest', String(value)); } catch { /* 忽略 */ }
+  }
+
+  function reset() {
+    bullets.length = 0;
+    shots.length = 0;
+    enemies.length = 0;
+    particles.length = 0;
+    powerups.length = 0;
+    score = 0;
+    elapsed = 0;
+    spawnTimer = 0.6;
+    bossTimer = 24;
+    shake = 0;
+    flash = 0;
+    player.x = W / 2;
+    player.y = H - 96;
+    player.hp = 3;
+    player.inv = 1.6;
+    player.cd = 0;
+    player.spread = 0;
+    mode = 'playing';
+  }
+
+  function gameOver() {
+    mode = 'over';
+    burst(player.x, player.y, 46, '#7ee8ff');
+    shake = 16;
+    flash = 1;
+    if (score > best) {
+      best = score;
+      saveBest(best);
+    }
+  }
+
+  function burst(x, y, count, color) {
+    const room = MAX_PARTICLES - particles.length;
+    if (room <= 0) return;
+    const total = Math.min(count, room);
+    for (let i = 0; i < total; i++) {
+      const angle = rand(0, TAU);
+      const speed = rand(50, 280);
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        r: rand(1.4, 3.4),
+        life: rand(0.25, 0.75),
+        ttl: 0.75,
+        color,
+      });
+    }
+  }
+
+  function makeEnemy(type) {
+    const spec = ENEMIES[type];
+    const margin = spec.r + 10;
+    return {
+      type,
+      x: rand(margin, W - margin),
+      y: -spec.r - 12,
+      r: spec.r,
+      hp: spec.hp,
+      maxHp: spec.hp,
+      vx: type === 'fighter' ? rand(-50, 50) : 0,
+      vy: spec.speed,
+      fireTimer: rand(0.8, 1.8),
+      phase: rand(0, TAU),
+      dead: false,
+    };
+  }
+
+  function shootAt(from, target, speed, offset = 0) {
+    const angle = Math.atan2(target.y - from.y, target.x - from.x) + offset;
+    shots.push({
+      x: from.x,
+      y: from.y + from.r * 0.5,
+      r: 4,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+    });
+  }
+
+  function spawnPowerup(x, y, kind) {
+    powerups.push({ x, y, r: 11, vy: 95, kind, spin: rand(0, TAU), dead: false });
+  }
+
+  // 只奖励击毁，撞毁不给道具，避免"贴脸换血"成为划算打法
+  function maybeDrop(enemy) {
+    if (enemy.type === 'boss') {
+      spawnPowerup(enemy.x - 22, enemy.y, 'spread');
+      spawnPowerup(enemy.x + 22, enemy.y, 'shield');
+      return;
+    }
+    if (Math.random() > DROP_CHANCE) return;
+    spawnPowerup(enemy.x, enemy.y, Math.random() < 0.55 ? 'spread' : 'shield');
+  }
+
+  function applyPowerup(kind) {
+    if (kind === 'spread') {
+      player.spread = Math.min(12, player.spread + 8);
+    } else if (player.hp < 3) {
+      player.hp += 1;
+    } else {
+      score += 40;
+    }
+    burst(player.x, player.y, 12, kind === 'spread' ? '#7ee8ff' : '#ffe066');
+    shake = Math.max(shake, 4);
+  }
+
+  function updatePowerups(dt) {
+    for (const p of powerups) {
+      p.y += p.vy * dt;
+      p.spin += dt * 2.4;
+      if (p.y - p.r > H) {
+        p.dead = true;
+      } else if (hit(p, player)) {
+        p.dead = true;
+        applyPowerup(p.kind);
+      }
+    }
+  }
+
+  function movePlayer(dt) {
+    let ax = 0;
+    let ay = 0;
+    if (keys.has('arrowleft') || keys.has('a')) ax -= 1;
+    if (keys.has('arrowright') || keys.has('d')) ax += 1;
+    if (keys.has('arrowup') || keys.has('w')) ay -= 1;
+    if (keys.has('arrowdown') || keys.has('s')) ay += 1;
+
+    if (pointer.active) {
+      const follow = Math.min(1, dt * 18);
+      player.x += (pointer.x - player.x) * follow;
+      player.y += (pointer.y - player.y) * follow;
+    }
+
+    const speed = 360;
+    const len = Math.hypot(ax, ay) || 1;
+    player.x = clamp(player.x + (ax / len) * speed * dt, player.r + 4, W - player.r - 4);
+    player.y = clamp(player.y + (ay / len) * speed * dt, player.r + 4, H - player.r - 4);
+  }
+
+  function updateWeapons(dt) {
+    player.cd -= dt;
+    player.inv = Math.max(0, player.inv - dt);
+    player.spread = Math.max(0, player.spread - dt);
+    if (player.cd > 0) return;
+
+    if (player.spread > 0) {
+      player.cd = 0.1;
+      for (const offset of [-0.22, 0, 0.22]) {
+        bullets.push({
+          x: player.x,
+          y: player.y - 16,
+          r: 3,
+          vx: Math.sin(offset) * 780,
+          vy: -Math.cos(offset) * 780,
+        });
+      }
+      return;
+    }
+
+    player.cd = 0.11;
+    bullets.push({ x: player.x - 5, y: player.y - 16, r: 3, vx: 0, vy: -780 });
+    bullets.push({ x: player.x + 5, y: player.y - 16, r: 3, vx: 0, vy: -780 });
+  }
+
+  function updateEnemies(dt) {
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnTimer = Math.max(0.32, 0.92 - elapsed * 0.011);
+      const fighterChance = Math.min(0.35, 0.08 + elapsed * 0.006);
+      enemies.push(makeEnemy(Math.random() < fighterChance ? 'fighter' : 'scout'));
+    }
+
+    bossTimer -= dt;
+    if (bossTimer <= 0 && elapsed > 15 && !enemies.some((e) => e.type === 'boss')) {
+      enemies.push(makeEnemy('boss'));
+      bossTimer = 40;
+    }
+
+    for (const enemy of enemies) {
+      enemy.y += enemy.vy * dt;
+      enemy.x += enemy.vx * dt;
+      if (enemy.type === 'scout') enemy.x += Math.sin(elapsed * 2.2 + enemy.phase) * 46 * dt;
+
+      // 只翻转真正朝墙移动的横向速度，否则侦察机贴边抖动
+      if (enemy.x < enemy.r) {
+        enemy.x = enemy.r;
+        if (enemy.vx < 0) enemy.vx = -enemy.vx;
+      } else if (enemy.x > W - enemy.r) {
+        enemy.x = W - enemy.r;
+        if (enemy.vx > 0) enemy.vx = -enemy.vx;
+      }
+
+      if (enemy.type !== 'scout' && enemy.y > 0) {
+        enemy.fireTimer -= dt;
+        if (enemy.fireTimer <= 0) {
+          if (enemy.type === 'fighter') {
+            enemy.fireTimer = rand(1.6, 2.6);
+            shootAt(enemy, player, 250);
+          } else {
+            enemy.fireTimer = 1.15;
+            for (const offset of [-0.34, 0, 0.34]) shootAt(enemy, player, 215, offset);
+          }
+        }
+      }
+
+      if (enemy.y - enemy.r > H + 40) enemy.dead = true;
+    }
+  }
+
+  function updateBullets(dt) {
+    for (const bullet of bullets) {
+      bullet.x += bullet.vx * dt;
+      bullet.y += bullet.vy * dt;
+      if (bullet.y < -20 || bullet.y > H + 20 || bullet.x < -20 || bullet.x > W + 20) bullet.dead = true;
+    }
+    for (const shot of shots) {
+      shot.x += shot.vx * dt;
+      shot.y += shot.vy * dt;
+      if (shot.y < -20 || shot.y > H + 20 || shot.x < -20 || shot.x > W + 20) shot.dead = true;
+    }
+  }
+
+  function destroy(enemy) {
+    if (enemy.dead) return;
+    enemy.dead = true;
+    score += ENEMIES[enemy.type].score;
+    burst(enemy.x, enemy.y, enemy.type === 'boss' ? 46 : 16, ENEMIES[enemy.type].color);
+    if (enemy.type === 'boss') {
+      shake = 12;
+      flash = 0.6;
+    }
+    maybeDrop(enemy);
+  }
+
+  function damage() {
+    player.hp -= 1;
+    player.inv = 1.8;
+    shake = Math.max(shake, 10);
+    flash = Math.max(flash, 0.5);
+    burst(player.x, player.y, 18, '#9be9ff');
+    if (player.hp <= 0) gameOver();
+  }
+
+  function resolveCollisions() {
+    for (const bullet of bullets) {
+      if (bullet.dead) continue;
+      for (const enemy of enemies) {
+        if (enemy.dead || !hit(bullet, enemy)) continue;
+        bullet.dead = true;
+        enemy.hp -= 1;
+        burst(bullet.x, bullet.y, 5, ENEMIES[enemy.type].color);
+        if (enemy.hp <= 0) destroy(enemy);
+        break;
+      }
+    }
+
+    if (player.inv > 0) return;
+
+    for (const shot of shots) {
+      if (shot.dead || !hit(shot, player)) continue;
+      shot.dead = true;
+      damage();
+      return;
+    }
+
+    for (const enemy of enemies) {
+      if (enemy.dead || !hit(enemy, player)) continue;
+      enemy.hp -= 2;
+      burst(enemy.x, enemy.y, 14, '#ff9ec4');
+      if (enemy.hp <= 0) destroy(enemy);
+      damage();
+      return;
+    }
+  }
+
+  function cleanup() {
+    for (let i = bullets.length - 1; i >= 0; i--) if (bullets[i].dead) bullets.splice(i, 1);
+    for (let i = shots.length - 1; i >= 0; i--) if (shots[i].dead) shots.splice(i, 1);
+    for (let i = enemies.length - 1; i >= 0; i--) if (enemies[i].dead) enemies.splice(i, 1);
+    for (let i = powerups.length - 1; i >= 0; i--) if (powerups[i].dead) powerups.splice(i, 1);
+  }
+
+  function update(dt) {
+    for (const star of stars) {
+      star.y += (20 + star.z * 130) * dt;
+      if (star.y > H + 2) {
+        star.y = -2;
+        star.x = rand(0, W);
+      }
+    }
+
+    for (const p of particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.life -= dt;
+    }
+    for (let i = particles.length - 1; i >= 0; i--) {
+      if (particles[i].life <= 0) particles.splice(i, 1);
+    }
+
+    shake = Math.max(0, shake - dt * 42);
+    flash = Math.max(0, flash - dt * 2.6);
+
+    if (mode !== 'playing') return;
+
+    elapsed += dt;
+    movePlayer(dt);
+    updateWeapons(dt);
+    updateEnemies(dt);
+    updateBullets(dt);
+    updatePowerups(dt);
+    resolveCollisions();
+    cleanup();
+  }
+
+  function drawStars() {
+    for (const star of stars) {
+      ctx.globalAlpha = 0.25 + star.z * 0.6;
+      ctx.fillStyle = star.z > 0.75 ? '#bfe9ff' : '#7d90c8';
+      const size = star.z > 0.75 ? 2 : 1.4;
+      ctx.fillRect(star.x, star.y, size, size);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawPowerups() {
+    for (const p of powerups) {
+      const color = p.kind === 'spread' ? '#7ee8ff' : '#ffe066';
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -11);
+      ctx.lineTo(11, 0);
+      ctx.lineTo(0, 11);
+      ctx.lineTo(-11, 0);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.rotate(p.spin);
+      ctx.fillStyle = color;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 12px ${FONT}`;
+      ctx.fillText(p.kind === 'spread' ? 'W' : '+', 0, 0);
+      ctx.restore();
+    }
+  }
+
+  function drawBullets() {
+    ctx.save();
+    ctx.shadowColor = '#7ee8ff';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#d7fbff';
+    for (const bullet of bullets) {
+      if (bullet.vx === 0) {
+        ctx.beginPath();
+        ctx.ellipse(bullet.x, bullet.y, 2.2, 7, 0, 0, TAU);
+        ctx.fill();
+      } else {
+        // 三向弹带横向速度，按方向旋转才看得顺
+        ctx.save();
+        ctx.translate(bullet.x, bullet.y);
+        ctx.rotate(Math.atan2(bullet.vx, -bullet.vy));
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 2.2, 7, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.shadowColor = '#ff8a5c';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#ffb37a';
+    for (const shot of shots) {
+      ctx.beginPath();
+      ctx.arc(shot.x, shot.y, 3.4, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawEnemy(enemy) {
+    const spec = ENEMIES[enemy.type];
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y);
+    ctx.shadowColor = spec.color;
+    ctx.shadowBlur = enemy.type === 'boss' ? 24 : 12;
+    ctx.fillStyle = spec.color;
+
+    if (enemy.type === 'scout') {
+      ctx.beginPath();
+      ctx.moveTo(0, 12);
+      ctx.lineTo(-10, -10);
+      ctx.lineTo(10, -10);
+      ctx.closePath();
+      ctx.fill();
+    } else if (enemy.type === 'fighter') {
+      ctx.beginPath();
+      ctx.moveTo(0, 16);
+      ctx.lineTo(-16, -2);
+      ctx.lineTo(-7, -12);
+      ctx.lineTo(0, -6);
+      ctx.lineTo(7, -12);
+      ctx.lineTo(16, -2);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const angle = (i / 6) * TAU + Math.PI / 6;
+        const px = Math.cos(angle) * enemy.r;
+        const py = Math.sin(angle) * enemy.r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(6, 8, 20, 0.85)';
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.r * 0.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffd6e4';
+      ctx.beginPath();
+      ctx.arc(0, 0, enemy.r * 0.22, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    if (enemy.hp < enemy.maxHp) {
+      const width = enemy.r * 1.8;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.r - 9, width, 3);
+      ctx.fillStyle = spec.color;
+      ctx.fillRect(enemy.x - width / 2, enemy.y - enemy.r - 9, width * (enemy.hp / enemy.maxHp), 3);
+    }
+  }
+
+  function drawPlayer() {
+    if (player.inv > 0 && Math.floor(player.inv * 14) % 2 === 0) return;
+    ctx.save();
+    ctx.translate(player.x, player.y);
+
+    // 尾焰用两层纯色代替每帧新建渐变对象，减少每帧分配
+    const flame = 8 + Math.sin(performance.now() / 35) * 5;
+    ctx.fillStyle = 'rgba(120, 240, 255, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(-4, 6);
+    ctx.lineTo(0, 22 + flame);
+    ctx.lineTo(4, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(210, 250, 255, 0.9)';
+    ctx.beginPath();
+    ctx.moveTo(-2.5, 6);
+    ctx.lineTo(0, 12 + flame * 0.6);
+    ctx.lineTo(2.5, 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowColor = '#5fd8ff';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#e8fbff';
+    ctx.beginPath();
+    ctx.moveTo(0, -20);
+    ctx.lineTo(-13, 12);
+    ctx.lineTo(0, 5);
+    ctx.lineTo(13, 12);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#3aa6d8';
+    ctx.beginPath();
+    ctx.arc(0, -4, 3.2, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      const alpha = clamp(p.life / p.ttl, 0, 1);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r * alpha + 0.5, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHud() {
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#dff3ff';
+    ctx.font = HUD_FONT;
+    ctx.fillText(`得分 ${score}`, 16, 14);
+    ctx.fillStyle = 'rgba(223, 243, 255, 0.55)';
+    ctx.font = HUD_FONT_SMALL;
+    ctx.fillText(`最高 ${best}`, 16, 38);
+    if (player.spread > 0) {
+      ctx.fillStyle = '#7ee8ff';
+      ctx.fillText(`火力强化 ${player.spread.toFixed(1)}s`, 16, 58);
+    }
+
+    for (let i = 0; i < 3; i++) {
+      const x = W - 22 - i * 22;
+      ctx.globalAlpha = i < player.hp ? 1 : 0.2;
+      ctx.fillStyle = '#7ee8ff';
+      ctx.beginPath();
+      ctx.moveTo(x, 17);
+      ctx.lineTo(x - 7, 33);
+      ctx.lineTo(x + 7, 33);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawBossBar() {
+    const boss = enemies.find((enemy) => enemy.type === 'boss' && !enemy.dead);
+    if (!boss) return;
+    const width = 300;
+    const left = (W - width) / 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(left, 84, width, 6);
+    ctx.fillStyle = '#ff5d8f';
+    ctx.shadowColor = '#ff5d8f';
+    ctx.shadowBlur = 10;
+    ctx.fillRect(left, 84, width * clamp(boss.hp / boss.maxHp, 0, 1), 6);
+    ctx.restore();
+  }
+
+  function drawOverlay() {
+    if (mode === 'playing') return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(3, 4, 12, 0.62)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+
+    if (mode === 'ready') {
+      ctx.fillStyle = '#eaf7ff';
+      ctx.font = `700 44px ${FONT}`;
+      ctx.fillText('飞机大战', W / 2, H / 2 - 90);
+      ctx.fillStyle = 'rgba(234, 247, 255, 0.75)';
+      ctx.font = `500 15px ${FONT}`;
+      ctx.fillText('方向键 / WASD 移动，自动开火', W / 2, H / 2 - 34);
+      ctx.fillText('鼠标或手指拖动也可操控，P 暂停', W / 2, H / 2 - 10);
+      ctx.fillStyle = '#7ee8ff';
+      ctx.font = `600 17px ${FONT}`;
+      ctx.fillText('点击画面或按 Enter 开始', W / 2, H / 2 + 64);
+      ctx.fillStyle = 'rgba(223, 243, 255, 0.45)';
+      ctx.font = HUD_FONT_SMALL;
+      ctx.fillText(`最高分 ${best}`, W / 2, H / 2 + 104);
+    } else if (mode === 'paused') {
+      ctx.fillStyle = '#eaf7ff';
+      ctx.font = `700 36px ${FONT}`;
+      ctx.fillText('已暂停', W / 2, H / 2 - 20);
+      ctx.fillStyle = 'rgba(234, 247, 255, 0.7)';
+      ctx.font = `500 15px ${FONT}`;
+      ctx.fillText('按 P 或点击画面继续', W / 2, H / 2 + 28);
+    } else {
+      ctx.fillStyle = '#ff9ec4';
+      ctx.font = `700 38px ${FONT}`;
+      ctx.fillText('游戏结束', W / 2, H / 2 - 90);
+      ctx.fillStyle = '#eaf7ff';
+      ctx.font = `600 20px ${FONT}`;
+      ctx.fillText(`得分 ${score}`, W / 2, H / 2 - 30);
+      ctx.fillStyle = 'rgba(234, 247, 255, 0.6)';
+      ctx.font = `500 15px ${FONT}`;
+      ctx.fillText(`最高分 ${best}`, W / 2, H / 2 + 2);
+      ctx.fillStyle = '#7ee8ff';
+      ctx.font = `600 17px ${FONT}`;
+      ctx.fillText('点击画面或按 R 重新开始', W / 2, H / 2 + 74);
+    }
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.save();
+    if (shake > 0) ctx.translate(rand(-shake, shake), rand(-shake, shake));
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(-20, -20, W + 40, H + 40);
+
+    drawStars();
+    drawPowerups();
+    drawBullets();
+    for (const enemy of enemies) drawEnemy(enemy);
+    drawPlayer();
+    drawParticles();
+    ctx.restore();
+
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${flash * 0.35})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    drawHud();
+    drawBossBar();
+    drawOverlay();
+  }
+
+  function toCanvas(event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: clamp(((event.clientX - rect.left) / rect.width) * W, 0, W),
+      y: clamp(((event.clientY - rect.top) / rect.height) * H, 0, H),
+    };
+  }
+
+  canvas.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+    const point = toCanvas(event);
+    pointer.active = true;
+    pointer.x = point.x;
+    pointer.y = point.y;
+    if (mode === 'ready' || mode === 'over') reset();
+    else if (mode === 'paused') mode = 'playing';
+  });
+
+  canvas.addEventListener('pointermove', (event) => {
+    if (!pointer.active) return;
+    const point = toCanvas(event);
+    pointer.x = point.x;
+    pointer.y = point.y;
+  });
+
+  for (const name of ['pointerup', 'pointercancel', 'pointerleave']) {
+    canvas.addEventListener(name, () => { pointer.active = false; });
+  }
+
+  window.addEventListener('keydown', (event) => {
+    const key = event.key.toLowerCase();
+    if (key === ' ' || key.startsWith('arrow')) event.preventDefault();
+    if (key === 'p') {
+      if (mode === 'playing') mode = 'paused';
+      else if (mode === 'paused') mode = 'playing';
+    } else if ((key === 'enter' || key === 'r' || key === ' ') && (mode === 'ready' || mode === 'over')) {
+      reset();
+    }
+    keys.add(key);
+  });
+
+  window.addEventListener('keyup', (event) => {
+    keys.delete(event.key.toLowerCase());
+  });
+
+  window.addEventListener('blur', () => {
+    keys.clear();
+    pointer.active = false;
+    if (mode === 'playing') mode = 'paused';
+  });
+
+  // 切到后台自动暂停：回来时不会发现已经被击落
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && mode === 'playing') mode = 'paused';
+  });
+
+  // 供自动化冒烟测试调用，正常游玩不会用到
+  window.planeWar = {
+    snapshot: () => ({
+      mode,
+      score,
+      best,
+      hp: player.hp,
+      enemies: enemies.length,
+      bullets: bullets.length,
+      powerups: powerups.length,
+      spread: player.spread,
+      boss: enemies.some((e) => e.type === 'boss'),
+    }),
+    spawnBoss: () => enemies.push(makeEnemy('boss')),
+    spawnPowerup: (kind) => spawnPowerup(player.x, player.y - 40, kind),
+  };
+
+  let lastFrame = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - lastFrame) / 1000, 0.05);
+    lastFrame = now;
+    update(dt);
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

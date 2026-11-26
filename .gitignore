@@ -1,0 +1,11 @@
+# 临时分析脚本与截图，不进仓库
+_tmp/
+_gui_now.png
+
+# 依赖与工具产物
+node_modules/
+.dsh-tool-vision/
+
+# 独立的嵌套 Git 仓库（各自管理，外层只当容器）
+dsh-question-pin/
+dsh-workflow-sample/

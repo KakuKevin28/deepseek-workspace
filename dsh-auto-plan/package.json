@@ -1,0 +1,32 @@
+{
+  "name": "dsh-auto-plan",
+  "version": "0.1.0",
+  "main": "./index.js",
+  "type": "module",
+  "description": "新会话的第一条消息如果是任务（实现/修复/重构…），自动进入计划模式；纯问答保持普通模式。",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "plan-mode"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
