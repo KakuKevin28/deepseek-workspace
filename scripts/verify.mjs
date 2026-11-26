@@ -1,10 +1,13 @@
 // 工作区验收入口：给 dev_team 的快测（--quick）与完整回归（--full）共用。
 // 用法：node scripts/verify.mjs [--quick|--full]
-// 只依赖 Node 标准库，不引入新依赖；任何失败都以 exitCode=1 结束。
+// 只依赖 Node 标准库，不引入新依赖。退出码：0 表示本次执行的检查全部通过（浏览器与快照套件只跳过、
+// 不计入通过范围），1 有失败项，2 用法错误。
+// 该入口由 .dsh/verification.json 登记，dev_team 的快测与完整回归都走这里。
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { planSuite, parseSnapshotOptional } from './lib/suite-plan.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const [mode = '--quick', ...extra] = process.argv.slice(2);
@@ -15,10 +18,21 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
   // 不参与验收的目录：依赖、版本库、临时脚本、构建产物、录屏。
   const SKIP_DIRS = new Set(['node_modules', '.git', '_tmp', 'dist', '.cache', 'recordings', '.dsh-tool-vision']);
   // 各子项目的 Node 原生测试入口；浏览器 CDP 用例依赖本地服务与 Chrome，不放进本入口。
-  const SUITES = {
-    quick: [{ dir: 'dsh-workflow-sample', args: ['tests/verify.mjs', '--quick'], label: 'workflow 样例单元测试' }],
-    full: [{ dir: 'dsh-workflow-sample', args: ['tests/verify.mjs', '--full'], label: 'workflow 样例完整测试' }],
-  };
+  // VERIFY_SUITES_JSON 仅供自检用例注入假项目用，正常运行不要设置。
+  const SUITES = process.env.VERIFY_SUITES_JSON
+    ? { quick: JSON.parse(process.env.VERIFY_SUITES_JSON), full: JSON.parse(process.env.VERIFY_SUITES_JSON) }
+    : {
+        quick: [
+          { dir: 'scripts', args: ['tests/suite-plan.test.mjs'], label: '套件决策自检' },
+          { dir: 'scripts', args: ['tests/snapshot-behavior.test.mjs'], label: '快照行为自检' },
+          { dir: 'dsh-workflow-sample', args: ['tests/verify.mjs', '--quick'], label: 'workflow 样例单元测试' },
+        ],
+        full: [
+          { dir: 'scripts', args: ['tests/suite-plan.test.mjs'], label: '套件决策自检' },
+          { dir: 'scripts', args: ['tests/snapshot-behavior.test.mjs'], label: '快照行为自检' },
+          { dir: 'dsh-workflow-sample', args: ['tests/verify.mjs', '--full'], label: 'workflow 样例完整测试' },
+        ],
+      };
   const BROWSER_SUITES = ['TANK-WAR（tests/cdp-test.mjs）', 'Downloads/airplane-war（tools/e2e-test.js）', 'Downloads/tank-battle（tests/run-cdp.mjs）'];
 
   const failures = [];
@@ -95,10 +109,31 @@ if (!['--quick', '--full'].includes(mode) || extra.length > 0) {
   }
 
   // 5. 运行时：跑各子项目登记的原生测试入口。
+  // 快照裁剪只在「scripts/snapshot-optional.json 显式声明过」的套件上允许跳过，其余缺失一律失败。
+  const hasGit = existsSync(join(ROOT, '.git'));
+  const optionalFile = join(ROOT, 'scripts', 'snapshot-optional.json');
+  let declared = new Set();
+  if (existsSync(optionalFile)) {
+    try {
+      declared = parseSnapshotOptional(readFileSync(optionalFile, 'utf8'));
+    } catch (error) {
+      fail('快照声明清单 scripts/snapshot-optional.json', String(error && error.message ? error.message : error));
+    }
+  }
   for (const suite of SUITES[mode === '--full' ? 'full' : 'quick']) {
     const directory = join(ROOT, suite.dir);
     const entry = join(directory, suite.args[0]);
-    if (!existsSync(entry)) { fail(suite.label, '找不到 ' + suite.dir + '/' + suite.args[0]); continue; }
+    const plan = planSuite({
+      directoryExists: existsSync(directory),
+      entryExists: existsSync(entry),
+      hasGit,
+      declared: declared.has(suite.dir),
+    });
+    if (plan.action === 'skip') {
+      console.log('SKIP  ' + suite.label + '：候选快照未包含 ' + suite.dir + '（已在 snapshot-optional.json 声明）');
+      continue;
+    }
+    if (plan.action === 'fail') { fail(suite.label, '找不到 ' + suite.dir + '/' + suite.args[0]); continue; }
     console.log('运行  ' + suite.label + '（node ' + suite.args.join(' ') + '）');
     const result = spawnSync(process.execPath, suite.args, { cwd: directory, stdio: 'inherit', windowsHide: true });
     if (result.status === 0) pass(suite.label);
