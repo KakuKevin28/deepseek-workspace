@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>MINI RACER — 迷你赛车</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: #05070d; overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas {
+    display: block;
+    height: 100dvh;
+    width: calc(100dvh * 2 / 3);
+    max-width: 100vw;
+    max-height: calc(100vw * 3 / 2);
+    touch-action: none;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="480" height="720"></canvas>
+<script>
+(function () {
+  'use strict';
+
+  var W = 480;
+  var H = 720;
+  var ROAD_L = 40;
+  var ROAD_R = 440;
+  var CAR_W = 42;
+  var CAR_H = 76;
+  var PLAYER_Y = H - 168;
+  var LANES = [80, 160, 240, 320, 400];
+  var START_SPEED = 300;
+  var MAX_SPEED = 900;
+  var ACCEL = 6;
+  var BEST_KEY = 'racingMiniBest';
+  var CAR_COLORS = ['#ff5c5c', '#ffb02e', '#a86bff', '#39d0ff', '#4ade80'];
+
+  var canvas = document.getElementById('game');
+  var ctx = canvas.getContext('2d');
+
+  var game = {
+    state: 'ready',
+    time: 0,
+    distance: 0,
+    score: 0,
+    lives: 3,
+    speed: START_SPEED,
+    baseSpeed: START_SPEED,
+    speedPenalty: 1,
+    playerX: W / 2,
+    invincible: 0,
+    shake: 0,
+    cars: [],
+    spawnTimer: 1.1,
+    best: 0
+  };
+
+  var keys = { left: false, right: false };
+  var dragging = false;
+  var dragTargetX = W / 2;
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  function loadBest() {
+    try {
+      var v = parseInt(localStorage.getItem(BEST_KEY) || '0', 10);
+      return isFinite(v) && v > 0 ? v : 0;
+    } catch (err) {
+      return 0;
+    }
+  }
+
+  function saveBest(v) {
+    try {
+      localStorage.setItem(BEST_KEY, String(v));
+    } catch (err) {
+      /* 隐私模式下写入失败，不影响游戏 */
+    }
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function rectHit(a, b) {
+    return a.x - a.w / 2 < b.x + b.w / 2 &&
+           a.x + a.w / 2 > b.x - b.w / 2 &&
+           a.y < b.y + b.h &&
+           a.y + a.h > b.y;
+  }
+
+  function spawnCar(opts) {
+    opts = opts || {};
+    var x = typeof opts.x === 'number' ? opts.x : LANES[Math.floor(Math.random() * LANES.length)];
+    var y = typeof opts.y === 'number' ? opts.y : -CAR_H - 10;
+    var down = typeof opts.down === 'number'
+      ? opts.down
+      : game.speed * (0.22 + Math.random() * 0.26);
+
+    game.cars.push({
+      x: x,
+      y: y,
+      w: CAR_W,
+      h: CAR_H,
+      down: down,
+      targetX: x,
+      laneCooldown: 1.0 + Math.random() * 2.0,
+      color: CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)],
+      hit: false
+    });
+  }
+
+  function hitCar() {
+    game.lives -= 1;
+    game.invincible = 1.5;
+    game.speedPenalty = 0.5;
+    game.shake = 0.35;
+    if (game.lives <= 0) endGame();
+  }
+
+  function endGame() {
+    if (game.state === 'over') return;
+    game.state = 'over';
+    if (game.lives < 0) game.lives = 0;
+    if (game.score > game.best) {
+      game.best = game.score;
+      saveBest(game.best);
+    }
+  }
+
+  function resetGame() {
+    game.state = 'ready';
+    game.time = 0;
+    game.distance = 0;
+    game.score = 0;
+    game.lives = 3;
+    game.speed = START_SPEED;
+    game.baseSpeed = START_SPEED;
+    game.speedPenalty = 1;
+    game.playerX = W / 2;
+    game.invincible = 0;
+    game.shake = 0;
+    game.cars = [];
+    game.spawnTimer = 1.1;
+    keys.left = false;
+    keys.right = false;
+    dragging = false;
+    dragTargetX = W / 2;
+  }
+
+  function startGame() {
+    if (game.state === 'running') return;
+    if (game.state === 'over') resetGame();
+    game.state = 'running';
+  }
+
+  function update(dt) {
+    if (dt < 0) dt = 0;
+    if (dt > 0.1) dt = 0.1;
+    if (game.state !== 'running') return;
+
+    game.time += dt;
+    game.baseSpeed = Math.min(MAX_SPEED, START_SPEED + game.time * ACCEL);
+    game.speedPenalty = Math.min(1, game.speedPenalty + dt * 0.55);
+    game.speed = game.baseSpeed * game.speedPenalty;
+
+    game.distance += game.speed * dt;
+    game.score = Math.floor(game.distance / 10);
+
+    if (game.invincible > 0) game.invincible = Math.max(0, game.invincible - dt);
+    if (game.shake > 0) game.shake = Math.max(0, game.shake - dt);
+
+    if (dragging) {
+      game.playerX += (dragTargetX - game.playerX) * Math.min(1, dt * 16);
+    } else {
+      if (keys.left) game.playerX -= 430 * dt;
+      if (keys.right) game.playerX += 430 * dt;
+    }
+    game.playerX = clamp(game.playerX, ROAD_L + CAR_W / 2, ROAD_R - CAR_W / 2);
+
+    game.spawnTimer -= dt;
+    if (game.spawnTimer <= 0) {
+      spawnCar();
+      var interval = Math.max(0.42, 1.35 - game.time * 0.02);
+      game.spawnTimer = interval * (0.75 + Math.random() * 0.5);
+    }
+
+    var playerBox = { x: game.playerX, y: PLAYER_Y, w: CAR_W, h: CAR_H };
+
+    for (var i = 0; i < game.cars.length; i++) {
+      var car = game.cars[i];
+      car.y += car.down * dt;
+
+      car.laneCooldown -= dt;
+      if (car.laneCooldown <= 0) {
+        var idx = LANES.indexOf(car.targetX);
+        if (idx < 0) idx = 2;
+        var next = clamp(idx + (Math.random() < 0.5 ? -1 : 1), 0, LANES.length - 1);
+        car.targetX = LANES[next];
+        car.laneCooldown = 1.2 + Math.random() * 2.2;
+      }
+      if (Math.abs(car.x - car.targetX) > 1) {
+        var step = 110 * dt;
+        if (car.targetX > car.x) car.x = Math.min(car.targetX, car.x + step);
+        else car.x = Math.max(car.targetX, car.x - step);
+      }
+
+      if (car.hit || game.invincible > 0) continue;
+      if (rectHit(playerBox, { x: car.x, y: car.y, w: CAR_W, h: CAR_H })) {
+        car.hit = true;
+        hitCar();
+      }
+    }
+
+    game.cars = game.cars.filter(function (c) { return c.y < H + 140; });
+  }
+
+  function drawCarBody(x, y, color, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    roundRect(x - CAR_W / 2 + 3, y + 6, CAR_W, CAR_H, 9);
+    ctx.fill();
+
+    ctx.fillStyle = color;
+    roundRect(x - CAR_W / 2, y, CAR_W, CAR_H, 9);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+    ctx.lineWidth = 1.5;
+    roundRect(x - CAR_W / 2 + 1.5, y + 1.5, CAR_W - 3, CAR_H - 3, 8);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(8,16,26,0.82)';
+    roundRect(x - CAR_W / 2 + 7, y + 12, CAR_W - 14, 20, 5);
+    ctx.fill();
+    roundRect(x - CAR_W / 2 + 7, y + CAR_H - 28, CAR_W - 14, 16, 5);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillRect(x - CAR_W / 2 + 6, y + CAR_H - 8, 6, 4);
+    ctx.fillRect(x + CAR_W / 2 - 12, y + CAR_H - 8, 6, 4);
+
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.save();
+    if (game.shake > 0) {
+      ctx.translate((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9);
+    }
+
+    ctx.fillStyle = '#070d17';
+    ctx.fillRect(0, 0, W, H);
+
+    var roadGrad = ctx.createLinearGradient(ROAD_L, 0, ROAD_R, 0);
+    roadGrad.addColorStop(0, '#171e2b');
+    roadGrad.addColorStop(0.5, '#222b3b');
+    roadGrad.addColorStop(1, '#171e2b');
+    ctx.fillStyle = roadGrad;
+    ctx.fillRect(ROAD_L, 0, ROAD_R - ROAD_L, H);
+
+    var lime = '#0f2a1e';
+    ctx.fillStyle = lime;
+    ctx.fillRect(0, 0, ROAD_L, H);
+    ctx.fillRect(ROAD_R, 0, W - ROAD_R, H);
+
+    var stripeOffset = game.distance % 80;
+    ctx.fillStyle = 'rgba(232,238,252,0.9)';
+    for (var sy = -80 + stripeOffset; sy < H; sy += 80) {
+      ctx.fillRect(ROAD_L - 10, sy, 10, 40);
+      ctx.fillRect(ROAD_R, sy, 10, 40);
+    }
+
+    ctx.strokeStyle = 'rgba(232,238,252,0.30)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([34, 34]);
+    var dashOffset = game.distance % 68;
+    var laneLines = [120, 200, 280, 360];
+    for (var li = 0; li < laneLines.length; li++) {
+      ctx.beginPath();
+      ctx.moveTo(laneLines[li], -68 + dashOffset);
+      ctx.lineTo(laneLines[li], H);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    for (var ci = 0; ci < game.cars.length; ci++) {
+      var car = game.cars[ci];
+      drawCarBody(car.x, car.y, car.color, car.hit ? 0.35 : 1);
+    }
+
+    var blink = 1;
+    if (game.invincible > 0) {
+      blink = Math.sin(game.time * 38) > 0 ? 0.35 : 1;
+    }
+    ctx.save();
+    ctx.shadowColor = '#38e8ff';
+    ctx.shadowBlur = 18;
+    drawCarBody(game.playerX, PLAYER_Y, '#38e8ff', blink);
+    ctx.restore();
+
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e8eefc';
+    ctx.font = 'bold 24px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.fillText(game.score + ' m', 16, 14);
+
+    for (var hi = 0; hi < 3; hi++) {
+      ctx.fillStyle = hi < game.lives ? '#38e8ff' : 'rgba(232,238,252,0.16)';
+      roundRect(W - 30 - hi * 22, 19, 14, 14, 4);
+      ctx.fill();
+    }
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(232,238,252,0.55)';
+    ctx.font = '13px system-ui, -apple-system, Segoe UI, sans-serif';
+    ctx.fillText(Math.round(game.speed / 10) + ' km/h', W - 16, 46);
+
+    if (game.state === 'ready') {
+      ctx.fillStyle = 'rgba(4,8,14,0.74)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#38e8ff';
+      ctx.font = 'bold 44px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('MINI RACER', W / 2, H / 2 - 96);
+      ctx.fillStyle = '#e8eefc';
+      ctx.font = '17px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('← → 或 A D 移动，也可以直接拖动', W / 2, H / 2 - 40);
+      ctx.fillText('自动加速，躲开前面的车', W / 2, H / 2 - 12);
+      ctx.fillStyle = 'rgba(232,238,252,0.6)';
+      ctx.font = '15px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('按 空格 开始', W / 2, H / 2 + 52);
+      ctx.fillText('最高分 ' + game.best + ' m', W / 2, H / 2 + 82);
+    }
+
+    if (game.state === 'over') {
+      ctx.fillStyle = 'rgba(4,8,14,0.82)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ff5c5c';
+      ctx.font = 'bold 34px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('撞毁了', W / 2, H / 2 - 96);
+      ctx.fillStyle = '#e8eefc';
+      ctx.font = 'bold 42px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText(game.score + ' m', W / 2, H / 2 - 34);
+      ctx.fillStyle = 'rgba(232,238,252,0.6)';
+      ctx.font = '16px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('最高分 ' + game.best + ' m', W / 2, H / 2 + 14);
+      ctx.fillStyle = '#38e8ff';
+      ctx.font = '16px system-ui, -apple-system, Segoe UI, sans-serif';
+      ctx.fillText('按 空格 或 点击 再来一局', W / 2, H / 2 + 70);
+    }
+
+    ctx.restore();
+  }
+
+  function pointerX(e) {
+    var rect = canvas.getBoundingClientRect();
+    var scale = rect.width ? W / rect.width : 1;
+    return clamp((e.clientX - rect.left) * scale, ROAD_L + CAR_W / 2, ROAD_R - CAR_W / 2);
+  }
+
+  window.addEventListener('keydown', function (e) {
+    var k = e.key;
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+      keys.left = true;
+      if (e.preventDefault) e.preventDefault();
+    } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+      keys.right = true;
+      if (e.preventDefault) e.preventDefault();
+    } else if (k === ' ' || k === 'Spacebar' || k === 'Enter') {
+      if (game.state !== 'running') startGame();
+      if (e.preventDefault) e.preventDefault();
+    }
+  });
+
+  window.addEventListener('keyup', function (e) {
+    var k = e.key;
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A') keys.left = false;
+    if (k === 'ArrowRight' || k === 'd' || k === 'D') keys.right = false;
+  });
+
+  // 切走窗口时浏览器可能不再发 keyup，不主动清空会让车一直往一边跑
+  function clearInputs() {
+    keys.left = false;
+    keys.right = false;
+    dragging = false;
+  }
+  window.addEventListener('blur', clearInputs);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) clearInputs();
+  });
+
+  canvas.addEventListener('pointerdown', function (e) {
+    // 先开局再置拖动：结算页重开会走 resetGame()，它会把 dragging 清掉
+    if (game.state !== 'running') startGame();
+    dragging = true;
+    dragTargetX = pointerX(e);
+    // 捕获指针，拖出画布后仍能收到 move/up；不支持时靠 window 上的兜底监听
+    if (canvas.setPointerCapture && e.pointerId !== undefined && e.pointerId !== null) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    if (e.preventDefault) e.preventDefault();
+  });
+
+  // 移动监听挂在 window 上：有指针捕获时事件会冒泡上来，
+  // 不支持捕获的浏览器里，拖出画布也仍能收到移动。
+  function onPointerMove(e) {
+    if (!dragging) return;
+    dragTargetX = pointerX(e);
+  }
+  window.addEventListener('pointermove', onPointerMove);
+
+  function releasePointer() {
+    dragging = false;
+  }
+  // 不在 pointerleave 上结束拖动，否则手指/鼠标一离开画布就断
+  canvas.addEventListener('pointerup', releasePointer);
+  canvas.addEventListener('pointercancel', releasePointer);
+  window.addEventListener('pointerup', releasePointer);
+  window.addEventListener('pointercancel', releasePointer);
+
+  game.best = loadBest();
+
+  // 固定步长推进：每帧只决定推进多少时间，不决定单步多大，
+  // 这样 10fps 和 60fps 下每秒推进的模拟时间一致。
+  var FIXED_STEP = 1 / 120;
+  var MAX_FRAME = 0.25;
+  var accumulator = 0;
+  var lastTime = 0;
+
+  function advance(seconds) {
+    accumulator += Math.max(0, seconds);
+    if (accumulator > MAX_FRAME) accumulator = MAX_FRAME;
+    var steps = 0;
+    while (accumulator >= FIXED_STEP && steps < 120) {
+      update(FIXED_STEP);
+      accumulator -= FIXED_STEP;
+      steps += 1;
+    }
+    if (steps >= 120) accumulator = 0;
+  }
+
+  function loop(now) {
+    if (!lastTime) lastTime = now;
+    var dt = (now - lastTime) / 1000;
+    lastTime = now;
+    advance(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  window.racing = {
+    snapshot: function () {
+      return {
+        state: game.state,
+        score: game.score,
+        lives: game.lives,
+        speed: Math.round(game.speed),
+        baseSpeed: Math.round(game.baseSpeed),
+        time: Math.round(game.time * 100) / 100,
+        playerX: Math.round(game.playerX * 100) / 100,
+        playerY: PLAYER_Y,
+        best: game.best,
+        cars: game.cars.map(function (c) {
+          return { x: Math.round(c.x), y: Math.round(c.y), targetX: Math.round(c.targetX), hit: c.hit };
+        })
+      };
+    },
+    reset: function () { resetGame(); },
+    start: function () { startGame(); },
+    spawnCar: function (opts) { spawnCar(opts); },
+    step: function (ms) { advance(Math.max(0, ms) / 1000); }
+  };
+})();
+</script>
+</body>
+</html>
