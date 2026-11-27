@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
       devGemini: '正在调用 Antigravity 写代码',
       devCodex: '正在调用 Codex 做评审',
       devQuickTest: '正在运行项目快测',
+      devOther: '正在调用协作工具 {name}',
       completed: '本轮已完成',
       partial: '本轮已结束，仍有待办未完成',
       aborted: '任务已停止',
@@ -72,6 +73,7 @@ window.__ModuleLoader__.load({
       devGemini: 'Calling Antigravity to implement',
       devCodex: 'Calling Codex to review',
       devQuickTest: 'Running the project quick test',
+      devOther: 'Calling collaboration tool {name}',
       completed: 'Turn complete',
       partial: 'Turn ended with tasks remaining',
       aborted: 'Task stopped',
@@ -107,11 +109,13 @@ window.__ModuleLoader__.load({
       const raw = String(name)
       const bare = raw.startsWith('mcp__dev_team__') ? raw.slice('mcp__dev_team__'.length) : raw
       const direct = collabLabels.get(bare)
-      if (direct) return direct
+      if (direct) return { key: direct }
       // 前缀有多种写法（dev_team__、mcp__dev_team__、带命名空间后缀等），按结尾再兜一次。
       for (const key of collabLabels.keys()) {
-        if (raw === key || raw.endsWith('__' + key) || raw.endsWith('.' + key)) return collabLabels.get(key)
+        if (raw === key || raw.endsWith('__' + key) || raw.endsWith('.' + key)) return { key: collabLabels.get(key) }
       }
+      // 桥接新增了没登记的协作入口时，说清"在调用协作工具"，不要把原始工具名当成人话抛给用户。
+      if (raw.includes('dev_team__')) return { key: 'devOther', name: bare }
       return undefined
     }
     const advancingPhases = new Set(['writing', 'preparingTool', 'processing', 'wrapping'])
@@ -395,7 +399,7 @@ window.__ModuleLoader__.load({
       if (!activity.tool) return t(activity.phase)
       const collab = collabOf(activity.tool)
       const kind = toolLabels.get(activity.tool)
-      const label = collab ? t(collab)
+      const label = collab ? t(collab.key, collab.name ? { name: collab.name } : undefined)
         : !activity.count ? t('preparingNamedTool', { name: activity.tool })
         : kind ? t(kind) : t('tool', { name: activity.tool })
       return activity.count > 1 ? t('parallel', { activity: label, count: activity.count }) : label
