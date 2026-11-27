@@ -106,7 +106,13 @@ window.__ModuleLoader__.load({
       if (!name) return undefined
       const raw = String(name)
       const bare = raw.startsWith('mcp__dev_team__') ? raw.slice('mcp__dev_team__'.length) : raw
-      return collabLabels.get(bare)
+      const direct = collabLabels.get(bare)
+      if (direct) return direct
+      // 前缀有多种写法（dev_team__、mcp__dev_team__、带命名空间后缀等），按结尾再兜一次。
+      for (const key of collabLabels.keys()) {
+        if (raw === key || raw.endsWith('__' + key) || raw.endsWith('.' + key)) return collabLabels.get(key)
+      }
+      return undefined
     }
     const advancingPhases = new Set(['writing', 'preparingTool', 'processing', 'wrapping'])
 
