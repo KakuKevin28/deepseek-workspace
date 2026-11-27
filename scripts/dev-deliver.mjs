@@ -62,7 +62,14 @@ const args = parseArgs(process.argv.slice(2));
 const dir = resolve(args.dir);
 if (!existsSync(dir)) fail('目录不存在：' + dir);
 const repo = git(dir, ['rev-parse', '--show-toplevel']);
-const branch = git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']);
+// 全新仓库还没有任何提交时 HEAD 尚未出生，rev-parse --abbrev-ref HEAD 会失败，退回 symbolic-ref。
+const branch = (() => {
+  try {
+    return execFileSync('git', ['-C', repo, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return execFileSync('git', ['-C', repo, 'symbolic-ref', '--short', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  }
+})();
 const dirty = git(repo, ['status', '--porcelain']);
 
 const report = { repo, branch, commit: '', tag: '', pushed: false, remote: '', pushedRefs: [], notes: [] };
