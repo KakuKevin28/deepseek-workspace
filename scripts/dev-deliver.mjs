@@ -100,8 +100,11 @@ if (args.pushOnly) {
 
 if (!report.commit) report.commit = git(repo, ['rev-parse', 'HEAD']);
 if (!report.tag) {
-  const exact = git(repo, ['describe', '--exact-match', '--tags', 'HEAD']);
-  if (exact) report.tag = exact;
+  // 没有标签指向 HEAD 是正常情况（首次交付），不能当成 git 失败。
+  try {
+    const exact = execFileSync('git', ['-C', repo, 'describe', '--exact-match', '--tags', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (exact) report.tag = exact;
+  } catch {}
 }
 
 const remotes = git(repo, ['remote']).split('\n').filter(Boolean);
